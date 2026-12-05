@@ -1,0 +1,13 @@
+# Package versions recorded in aggregate_results/FINAL_SOFTWARE_ENVIRONMENT.json
+# (Google Colab, Python 3.13). eGeMAPS features were extracted with openSMILE
+# in an earlier step; install `opensmile` only if you re-extract features.
+numpy==2.4.6
+pandas==2.2.3
+scipy==1.16.3
+scikit-learn==1.6.1
+librosa==0.11.0
+soundfile==0.14.0
+joblib==1.6.0
+statsmodels==0.15.0
+matplotlib==3.10.0
+seaborn==0.13.2

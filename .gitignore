@@ -1,0 +1,13 @@
+# Raw audio and participant-level data are intentionally NOT part of this repository.
+*.wav
+*.mp3
+*.flac
+data/
+raw/
+*predictions*.csv
+*participant_splits*.csv
+*clinical_metadata*.csv
+*_features.csv
+__pycache__/
+.ipynb_checkpoints/
+.venv/

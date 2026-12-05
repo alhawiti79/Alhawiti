@@ -1,0 +1,521 @@
+
+# ============================================================
+# E5 - STEP 3: NESTED GROUP-AWARE MODEL TRAINING
+# Train: ReadText + SpontaneousDialogue
+# Test: unseen participants
+#
+# Models:
+#   MFCC + Logistic Regression
+#   MFCC + RBF-SVM
+#   eGeMAPS + Logistic Regression
+#   eGeMAPS + RBF-SVM
+#
+# Evaluation:
+#   ReadText separately
+#   SpontaneousDialogue separately
+#   Participant-level mean decision score
+# ============================================================
+
+import os
+import warnings
+import numpy as np
+import pandas as pd
+
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.svm import SVC
+
+from sklearn.model_selection import (
+    GridSearchCV,
+    StratifiedGroupKFold
+)
+
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    accuracy_score,
+    recall_score,
+    matthews_corrcoef,
+    roc_auc_score,
+    confusion_matrix
+)
+
+warnings.filterwarnings("ignore")
+
+BASE = (
+    "[LOCAL_DRIVE_PATH_REDACTED]"
+    "Parkinson_Project/02_MDVR_KCL/reports/"
+)
+
+# ------------------------------------------------------------
+# 1. LOAD DATA
+# ------------------------------------------------------------
+
+print("=" * 80)
+print("E5 - NESTED GROUP-AWARE TRAINING")
+print("=" * 80)
+
+eg = pd.read_csv(
+    os.path.join(BASE, "mdvr_kcl_egemaps_features.csv")
+)
+
+mf = pd.read_csv(
+    os.path.join(BASE, "mdvr_kcl_mfcc_features.csv")
+)
+
+splits = pd.read_csv(
+    os.path.join(BASE, "mdvr_kcl_experiment_recordings.csv")
+)
+
+e5 = splits[
+    splits["experiment"].astype(str).str.strip()
+    == "E5_BothTasks"
+].copy()
+
+assert len(e5) == 1800
+assert e5["participant"].nunique() == 36
+
+# ------------------------------------------------------------
+# 2. VALIDATE AND MERGE FEATURE DATA
+# ------------------------------------------------------------
+
+META = [
+    "filename",
+    "relative_path",
+    "participant",
+    "diagnosis",
+    "task"
+]
+
+for name, df in [("eGeMAPS", eg), ("MFCC", mf)]:
+    assert all(c in df.columns for c in META), (
+        f"Missing metadata columns in {name}"
+    )
+    assert df["relative_path"].is_unique, (
+        f"Duplicate relative_path in {name}"
+    )
+
+assert set(eg["relative_path"]) == set(mf["relative_path"])
+
+# Numeric feature columns only
+eg_features = [
+    c for c in eg.columns
+    if c not in META and pd.api.types.is_numeric_dtype(eg[c])
+]
+
+mf_features = [
+    c for c in mf.columns
+    if c not in META and pd.api.types.is_numeric_dtype(mf[c])
+]
+
+print("\neGeMAPS features:", len(eg_features))
+print("MFCC features:", len(mf_features))
+
+assert len(eg_features) == 88, (
+    f"Expected 88 eGeMAPS features, found {len(eg_features)}"
+)
+assert len(mf_features) == 26, (
+    f"Expected 26 MFCC features, found {len(mf_features)}"
+)
+
+# Metadata agreement
+for df_name, df in [("eGeMAPS", eg), ("MFCC", mf)]:
+    check = df[META].sort_values("relative_path").reset_index(drop=True)
+    print(f"{df_name} metadata rows:", len(check))
+
+# ------------------------------------------------------------
+# 3. DEFINE MODELS AND PARAMETER GRIDS
+# ------------------------------------------------------------
+
+models = {
+    "LR": (
+        LogisticRegression(
+            max_iter=5000,
+            class_weight="balanced",
+            solver="liblinear",
+            random_state=42
+        ),
+        {
+            "classifier__C": [0.01, 0.1, 1, 10, 100]
+        }
+    ),
+
+    "SVM": (
+        SVC(
+            kernel="rbf",
+            class_weight="balanced"
+        ),
+        {
+            "classifier__C": [0.1, 1, 10, 100],
+            "classifier__gamma": ["scale", "auto"]
+        }
+    )
+}
+
+feature_sets = {
+    "MFCC": (mf, mf_features),
+    "eGeMAPS": (eg, eg_features)
+}
+
+# ------------------------------------------------------------
+# 4. METRIC FUNCTION
+# ------------------------------------------------------------
+
+def calculate_metrics(y_true, scores):
+    y_true = np.asarray(y_true).astype(int)
+    scores = np.asarray(scores).astype(float)
+
+    predictions = (scores >= 0).astype(int)
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_true, predictions, labels=[0, 1]
+    ).ravel()
+
+    return {
+        "n": len(y_true),
+        "BA": balanced_accuracy_score(
+            y_true, predictions
+        ),
+        "Accuracy": accuracy_score(
+            y_true, predictions
+        ),
+        "Sensitivity": recall_score(
+            y_true, predictions, pos_label=1,
+            zero_division=0
+        ),
+        "Specificity": recall_score(
+            y_true, predictions, pos_label=0,
+            zero_division=0
+        ),
+        "MCC": matthews_corrcoef(
+            y_true, predictions
+        ),
+        "AUC": (
+            roc_auc_score(y_true, scores)
+            if len(np.unique(y_true)) == 2
+            else np.nan
+        ),
+        "TN": tn,
+        "FP": fp,
+        "FN": fn,
+        "TP": tp
+    }
+
+# ------------------------------------------------------------
+# 5. TRAINING LOOP
+# ------------------------------------------------------------
+
+fold_results = []
+prediction_results = []
+parameter_results = []
+
+outer_groups = e5[
+    ["repeat", "fold"]
+].drop_duplicates().sort_values(
+    ["repeat", "fold"]
+)
+
+total_runs = (
+    len(outer_groups) * len(feature_sets) * len(models)
+)
+
+run_counter = 0
+
+for _, split_row in outer_groups.iterrows():
+
+    repeat = int(split_row["repeat"])
+    fold = int(split_row["fold"])
+
+    split_group = e5[
+        (e5["repeat"] == repeat) &
+        (e5["fold"] == fold)
+    ].copy()
+
+    train_split = split_group[
+        split_group["role"] == "train"
+    ].copy()
+
+    test_split = split_group[
+        split_group["role"] == "test"
+    ].copy()
+
+    train_ids = set(train_split["participant"])
+    test_ids = set(test_split["participant"])
+
+    # Strict participant separation
+    assert len(train_ids.intersection(test_ids)) == 0
+
+    for feature_name, (feature_df, feature_cols) in feature_sets.items():
+
+        data = feature_df[
+            META + feature_cols
+        ].copy()
+
+        train_data = train_split.merge(
+            data,
+            on=["relative_path", "participant",
+                "diagnosis", "task"],
+            how="left",
+            validate="one_to_one"
+        )
+
+        test_data = test_split.merge(
+            data,
+            on=["relative_path", "participant",
+                "diagnosis", "task"],
+            how="left",
+            validate="one_to_one"
+        )
+
+        assert len(train_data) == len(train_split)
+        assert len(test_data) == len(test_split)
+
+        assert not train_data[feature_cols].isna().all(axis=1).any()
+        assert not test_data[feature_cols].isna().all(axis=1).any()
+
+        X_train = train_data[feature_cols].astype(float)
+        X_test = test_data[feature_cols].astype(float)
+
+        y_train = (train_data["diagnosis"] == "PD").astype(int)
+        y_test = (test_data["diagnosis"] == "PD").astype(int)
+
+        groups_train = train_data["participant"].values
+
+        for model_name, (classifier, param_grid) in models.items():
+
+            run_counter += 1
+
+            pipeline = Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scaler", StandardScaler()),
+                ("classifier", classifier)
+            ])
+
+            # Inner CV: participant-grouped and stratified
+            inner_cv = StratifiedGroupKFold(
+                n_splits=4,
+                shuffle=True,
+                random_state=1000 + repeat * 10 + fold
+            )
+
+            search = GridSearchCV(
+                estimator=pipeline,
+                param_grid=param_grid,
+                scoring="balanced_accuracy",
+                cv=inner_cv,
+                refit=True,
+                n_jobs=-1,
+                error_score="raise"
+            )
+
+            search.fit(
+                X_train,
+                y_train,
+                groups=groups_train
+            )
+
+            best_model = search.best_estimator_
+
+            # Decision scores: positive means PD
+            test_scores = best_model.decision_function(X_test)
+
+            # Save predictions at recording level
+            pred_df = test_data[
+                ["participant", "diagnosis", "task",
+                 "relative_path"]
+            ].copy()
+
+            pred_df["repeat"] = repeat
+            pred_df["fold"] = fold
+            pred_df["feature_set"] = feature_name
+            pred_df["model"] = model_name
+            pred_df["decision_score"] = test_scores
+            pred_df["prediction"] = (
+                test_scores >= 0
+            ).astype(int)
+
+            prediction_results.append(pred_df)
+
+            # Task-specific metrics
+            for task_name in [
+                "ReadText",
+                "SpontaneousDialogue"
+            ]:
+
+                task_mask = (
+                    test_data["task"].values == task_name
+                )
+
+                task_metrics = calculate_metrics(
+                    y_test.values[task_mask],
+                    test_scores[task_mask]
+                )
+
+                fold_results.append({
+                    "repeat": repeat,
+                    "fold": fold,
+                    "feature_set": feature_name,
+                    "model": model_name,
+                    "evaluation": task_name,
+                    **task_metrics
+                })
+
+            # Participant-level combined score
+            combined = pred_df.groupby(
+                "participant"
+            ).agg(
+                diagnosis=("diagnosis", "first"),
+                decision_score=("decision_score", "mean"),
+                task_count=("task", "nunique")
+            ).reset_index()
+
+            assert (combined["task_count"] == 2).all()
+
+            combined_y = (
+                combined["diagnosis"] == "PD"
+            ).astype(int)
+
+            combined_metrics = calculate_metrics(
+                combined_y,
+                combined["decision_score"]
+            )
+
+            fold_results.append({
+                "repeat": repeat,
+                "fold": fold,
+                "feature_set": feature_name,
+                "model": model_name,
+                "evaluation": "Participant_MeanScore",
+                **combined_metrics
+            })
+
+            parameter_results.append({
+                "repeat": repeat,
+                "fold": fold,
+                "feature_set": feature_name,
+                "model": model_name,
+                "best_inner_BA": search.best_score_,
+                "best_parameters": str(search.best_params_),
+                "train_participants": len(train_ids),
+                "test_participants": len(test_ids)
+            })
+
+            print(
+                f"[{run_counter}/{total_runs}] "
+                f"Repeat={repeat}, Fold={fold}, "
+                f"Features={feature_name}, Model={model_name}"
+            )
+
+# ------------------------------------------------------------
+# 6. SAVE RESULTS
+# ------------------------------------------------------------
+
+fold_df = pd.DataFrame(fold_results)
+pred_df = pd.concat(
+    prediction_results,
+    ignore_index=True
+)
+params_df = pd.DataFrame(parameter_results)
+
+fold_path = os.path.join(
+    BASE, "mdvr_kcl_E5_fold_metrics.csv"
+)
+
+pred_path = os.path.join(
+    BASE, "mdvr_kcl_E5_predictions.csv"
+)
+
+params_path = os.path.join(
+    BASE, "mdvr_kcl_E5_best_parameters.csv"
+)
+
+fold_df.to_csv(fold_path, index=False)
+pred_df.to_csv(pred_path, index=False)
+params_df.to_csv(params_path, index=False)
+
+# ------------------------------------------------------------
+# 7. REPEAT-LEVEL SUMMARY
+# ------------------------------------------------------------
+
+repeat_metrics = (
+    fold_df.groupby([
+        "repeat", "feature_set", "model", "evaluation"
+    ])
+    .agg(
+        BA=("BA", "mean"),
+        Sensitivity=("Sensitivity", "mean"),
+        Specificity=("Specificity", "mean"),
+        MCC=("MCC", "mean"),
+        AUC=("AUC", "mean")
+    )
+    .reset_index()
+)
+
+summary = (
+    repeat_metrics.groupby([
+        "feature_set", "model", "evaluation"
+    ])
+    .agg(
+        BA_mean=("BA", "mean"),
+        BA_SD=("BA", "std"),
+        Sensitivity_mean=("Sensitivity", "mean"),
+        Specificity_mean=("Specificity", "mean"),
+        MCC_mean=("MCC", "mean"),
+        AUC_mean=("AUC", "mean"),
+        AUC_SD=("AUC", "std")
+    )
+    .reset_index()
+)
+
+repeat_path = os.path.join(
+    BASE, "mdvr_kcl_E5_repeat_metrics.csv"
+)
+
+summary_path = os.path.join(
+    BASE, "mdvr_kcl_E5_summary.csv"
+)
+
+repeat_metrics.to_csv(repeat_path, index=False)
+summary.to_csv(summary_path, index=False)
+
+# ------------------------------------------------------------
+# 8. FINAL VALIDATION
+# ------------------------------------------------------------
+
+print("\n" + "=" * 80)
+print("E5 FINAL SUMMARY")
+print("=" * 80)
+
+print(summary.to_string(index=False))
+
+print("\nFold metric rows:", len(fold_df))
+print("Prediction rows:", len(pred_df))
+print("Parameter records:", len(params_df))
+
+print("\nUnique participants in predictions:",
+      pred_df["participant"].nunique())
+
+print("\nTask counts in predictions:")
+print(pred_df["task"].value_counts())
+
+print("\nEvaluation counts:")
+print(fold_df["evaluation"].value_counts())
+
+print("\nSaved files:")
+print(fold_path)
+print(pred_path)
+print(params_path)
+print(repeat_path)
+print(summary_path)
+
+assert len(params_df) == 100
+assert pred_df["participant"].nunique() == 36
+assert set(pred_df["task"].unique()) == {
+    "ReadText", "SpontaneousDialogue"
+}
+
+print("\nE5 TRAINING AND EVALUATION COMPLETED.")
+print("Participant-level outer split preserved.")
+print("Inner CV grouped by participant.")
+print("Original WAV files were not modified.")

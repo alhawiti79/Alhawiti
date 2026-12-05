@@ -1,0 +1,11 @@
+metric,comparison,number_of_tests,significant_after_Holm,minimum_raw_p,minimum_Holm_p
+AUC,E5_ParticipantMean_minus_SingleTask,16,0,0.07099692267889085,1.0
+AUC,E5_SameTask_minus_SingleTask,16,0,0.2830000888560321,1.0
+BA,E5_ParticipantMean_minus_SingleTask,16,0,0.1930370685554395,1.0
+BA,E5_SameTask_minus_SingleTask,16,0,0.1811612533005334,1.0
+MCC,E5_ParticipantMean_minus_SingleTask,16,0,0.18137344647070586,1.0
+MCC,E5_SameTask_minus_SingleTask,16,0,0.1726556677584254,1.0
+Sensitivity,E5_ParticipantMean_minus_SingleTask,16,0,0.09741789237568352,1.0
+Sensitivity,E5_SameTask_minus_SingleTask,16,0,0.1146197389795607,1.0
+Specificity,E5_ParticipantMean_minus_SingleTask,16,0,0.014224855355734946,0.4551953713835183
+Specificity,E5_SameTask_minus_SingleTask,16,0,0.0478095505750711,1.0
