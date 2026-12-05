@@ -1,0 +1,19 @@
+{
+  "baseline_rows": 400,
+  "E5_rows": 300,
+  "tests": 160,
+  "primary_BA_tests": 32,
+  "test_train_ratio_median": 0.2413793103448276,
+  "holm_significant_count": 0,
+  "minimum_raw_p": 0.014224855355734946,
+  "minimum_Holm_p": 0.4551953713835183,
+  "old_holm_file": {
+    "old_file_rows": 160,
+    "new_file_rows": 160,
+    "old_file_modified_time": "2026-11-26T11:55:30",
+    "note": "Old file retained unchanged; new results saved separately."
+  },
+  "outputs_directory": "[LOCAL_PATH_REDACTED]",
+  "model_training_performed": false,
+  "source_files_overwritten": false
+}

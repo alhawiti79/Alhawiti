@@ -1,0 +1,1081 @@
+
+====================================================================================================
+CELL INDEX: 96
+CELL TYPE: code
+SOURCE CHARACTERS: 2923
+====================================================================================================
+
+# =========================================================
+# إعادة فحص التجارب باستخدام أسمائها الفعلية
+# =========================================================
+
+expected_tasks = {
+    "E1_ReadText_to_ReadText": ("ReadText", "ReadText"),
+    "E2_Dialogue_to_Dialogue": (
+        "SpontaneousDialogue", "SpontaneousDialogue"
+    ),
+    "E3_ReadText_to_Dialogue": (
+        "ReadText", "SpontaneousDialogue"
+    ),
+    "E4_Dialogue_to_ReadText": (
+        "SpontaneousDialogue", "ReadText"
+    )
+}
+
+print("=" * 65)
+print("فحص المهام في التجارب الأربع")
+print("=" * 65)
+
+for exp, (train_task, test_task) in expected_tasks.items():
+
+    subset = experiments[
+        experiments[experiment_col] == exp
+    ]
+
+    assert not subset.empty, f"التجربة غير موجودة: {exp}"
+
+    actual_train = set(
+        subset.loc[
+            subset[role_col] == "train", task_col
+        ].unique()
+    )
+
+    actual_test = set(
+        subset.loc[
+            subset[role_col] == "test", task_col
+        ].unique()
+    )
+
+    print("\n", exp)
+    print("مهمة التدريب:", actual_train)
+    print("مهمة الاختبار:", actual_test)
+
+    assert actual_train == {train_task}, (
+        f"مهمة التدريب غير صحيحة في {exp}"
+    )
+
+    assert actual_test == {test_task}, (
+        f"مهمة الاختبار غير صحيحة في {exp}"
+    )
+
+print("\nنجاح: التجارب الأربع مطابقة للتصميم البحثي.")
+
+
+# =========================================================
+# فحص عدد التسجيلات لكل مشارك في كل تجربة
+# =========================================================
+
+print("\n" + "=" * 65)
+print("فحص التسجيلات")
+print("=" * 65)
+
+for exp in expected_tasks:
+
+    subset = experiments[
+        experiments[experiment_col] == exp
+    ]
+
+    counts = subset.groupby(
+        [repeat_col, fold_col, role_col, participant_col]
+    )[path_col].nunique()
+
+    assert (counts == 1).all(), (
+        f"عدد التسجيلات غير صحيح في {exp}"
+    )
+
+    print(f"{exp}: سليم")
+
+
+# =========================================================
+# فحص E5 بصورة مستقلة
+# =========================================================
+
+e5_name = "E5_BothTasks"
+
+e5 = experiments[
+    experiments[experiment_col] == e5_name
+]
+
+assert not e5.empty, "تجربة E5 غير موجودة"
+
+for role in ["train", "test"]:
+
+    part = e5[e5[role_col] == role]
+
+    tasks_per_participant = part.groupby(
+        [repeat_col, fold_col, participant_col]
+    )[task_col].nunique()
+
+    assert (tasks_per_participant == 2).all(), (
+        f"يوجد مشارك لا يمتلك المهمتين في E5 ({role})"
+    )
+
+print("E5: كل مشارك لديه تسجيلان، ReadText وDialogue.")
+
+# =========================================================
+# حفظ تقرير التحقق النهائي
+# =========================================================
+
+output_file = os.path.join(
+    REPORTS,
+    "mdvr_kcl_split_validation_report.csv"
+)
+
+leakage.to_csv(output_file, index=False)
+
+print("\n" + "=" * 65)
+print("اكتمل فحص التقسيمات بنجاح.")
+print("التقرير:", output_file)
+print("=" * 65)
+
+
+
+====================================================================================================
+CELL INDEX: 156
+CELL TYPE: code
+SOURCE CHARACTERS: 3808
+====================================================================================================
+
+# ============================================================
+# E5 - STEP 2: VALIDATE BOTH-TASK PARTICIPANT SPLITS
+# ============================================================
+
+import os
+import pandas as pd
+import numpy as np
+
+BASE = (
+    "[LOCAL_DRIVE_PATH_REDACTED]"
+    "Parkinson_Project/02_MDVR_KCL/reports/"
+)
+
+splits_path = os.path.join(
+    BASE, "mdvr_kcl_experiment_recordings.csv"
+)
+
+splits = pd.read_csv(splits_path)
+
+# Correct experiment name
+e5 = splits[
+    splits["experiment"].astype(str).str.strip() == "E5_BothTasks"
+].copy()
+
+print("=" * 75)
+print("E5 - PARTICIPANT SPLIT VALIDATION")
+print("=" * 75)
+
+assert len(e5) > 0, "E5_BothTasks was not found."
+
+print("Total E5 rows:", len(e5))
+print("Unique participants:", e5["participant"].nunique())
+print("Repeats:", sorted(e5["repeat"].unique()))
+print("Folds:", sorted(e5["fold"].unique()))
+print("Tasks:", sorted(e5["task"].unique()))
+print("\nRole counts:")
+print(e5["role"].value_counts())
+
+# 1. Overall participant diagnosis counts
+print("\nParticipant diagnosis counts:")
+participant_labels = e5[["participant", "diagnosis"]].drop_duplicates()
+print(participant_labels["diagnosis"].value_counts())
+
+assert participant_labels["participant"].nunique() == 36
+assert participant_labels["diagnosis"].value_counts().to_dict() == {
+    "HC": 21, "PD": 15
+}
+
+# 2. Every participant should have both tasks in each repeat/fold
+coverage = (
+    e5.groupby(["repeat", "fold", "role", "participant"])["task"]
+    .nunique()
+)
+
+print("\nMinimum tasks per participant/group:", coverage.min())
+print("Maximum tasks per participant/group:", coverage.max())
+
+assert coverage.min() == 2 and coverage.max() == 2, (
+    "Some participant does not have exactly two tasks in a split."
+)
+
+# 3. No participant may appear in both train and test
+overlap_rows = []
+
+for (rep, fold), group in e5.groupby(["repeat", "fold"]):
+    train_ids = set(
+        group.loc[group["role"] == "train", "participant"]
+    )
+    test_ids = set(
+        group.loc[group["role"] == "test", "participant"]
+    )
+
+    overlap = train_ids.intersection(test_ids)
+
+    overlap_rows.append({
+        "repeat": rep,
+        "fold": fold,
+        "train_participants": len(train_ids),
+        "test_participants": len(test_ids),
+        "overlap": len(overlap)
+    })
+
+overlap_report = pd.DataFrame(overlap_rows)
+
+print("\nTrain/test participant overlap:")
+print(overlap_report.to_string(index=False))
+
+assert overlap_report["overlap"].sum() == 0
+
+# 4. Verify task counts within each role
+task_counts = (
+    e5.groupby(["repeat", "fold", "role", "task"])
+    .size()
+    .unstack("task", fill_value=0)
+)
+
+print("\nRecording counts by task and role (first 10 groups):")
+print(task_counts.head(10))
+
+# 5. Verify diagnosis balance by participant, not recordings
+balance_rows = []
+
+for (rep, fold, role), group in e5.groupby(
+    ["repeat", "fold", "role"]
+):
+    p = group[["participant", "diagnosis"]].drop_duplicates()
+
+    balance_rows.append({
+        "repeat": rep,
+        "fold": fold,
+        "role": role,
+        "participants": p["participant"].nunique(),
+        "PD": (p["diagnosis"] == "PD").sum(),
+        "HC": (p["diagnosis"] == "HC").sum()
+    })
+
+balance_report = pd.DataFrame(balance_rows)
+
+print("\nParticipant-level diagnosis balance:")
+print(balance_report.to_string(index=False))
+
+# 6. Save validation reports
+overlap_report.to_csv(
+    os.path.join(BASE, "mdvr_kcl_E5_split_overlap_validation.csv"),
+    index=False
+)
+
+balance_report.to_csv(
+    os.path.join(BASE, "mdvr_kcl_E5_split_balance_validation.csv"),
+    index=False
+)
+
+print("\n" + "=" * 75)
+print("E5 SPLIT VALIDATION COMPLETED SUCCESSFULLY")
+print("Participant leakage:", "NONE")
+print("Both tasks retained per participant:", "YES")
+print("Original WAV files modified:", "NO")
+print("=" * 75)
+
+
+
+====================================================================================================
+CELL INDEX: 168
+CELL TYPE: code
+SOURCE CHARACTERS: 21200
+====================================================================================================
+
+# ============================================================
+# MDVR-KCL: MULTIVARIATE CANDIDATE FEATURE COMPARISON
+#
+# Goal:
+# Determine whether 3 candidate acoustic features provide
+# complementary information and whether their combination
+# improves within-task and cross-task generalization.
+#
+# Cohort:
+# 36 paired participants (15 PD, 21 HC)
+#
+# Features:
+# 1. slopeV0-500_sma3nz_amean
+# 2. slopeV0-500_sma3nz_stddevNorm
+# 3. F2bandwidth_sma3nz_stddevNorm
+#
+# Feature sets:
+# - 3 single features
+# - 3 pairs
+# - all 3 features
+#
+# Models:
+# - Logistic Regression
+# - RBF-SVM
+#
+# Evaluation:
+# - 5 repeats x 5 participant-stratified folds
+# - E1 ReadText -> ReadText
+# - E2 Dialogue -> Dialogue
+# - E3 ReadText -> Dialogue
+# - E4 Dialogue -> ReadText
+#
+# Hyperparameter selection:
+# - Inner 4-fold stratified CV on outer training participants
+# - Scaling and classifier are fitted inside the pipeline
+#
+# IMPORTANT:
+# These features were selected after inspecting this cohort.
+# Results are exploratory, not independent external validation.
+# ============================================================
+
+import os
+import itertools
+import warnings
+import numpy as np
+import pandas as pd
+
+from sklearn.model_selection import (
+    RepeatedStratifiedKFold,
+    StratifiedKFold,
+    GridSearchCV
+)
+
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.svm import SVC
+
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    accuracy_score,
+    recall_score,
+    confusion_matrix,
+    matthews_corrcoef,
+    roc_auc_score
+)
+
+from scipy.stats import spearmanr, pearsonr
+
+warnings.filterwarnings("ignore")
+
+# ------------------------------------------------------------
+# 1. Paths and configuration
+# ------------------------------------------------------------
+BASE_DIR = (
+    "[LOCAL_DRIVE_PATH_REDACTED]"
+    "Parkinson_Project/02_MDVR_KCL/reports"
+)
+
+INPUT_FILE = os.path.join(
+    BASE_DIR,
+    "mdvr_kcl_egemaps_features.csv"
+)
+
+RANDOM_SEEDS = [42, 123, 2026, 3407, 7777]
+N_SPLITS = 5
+INNER_SPLITS = 4
+
+FEATURES = [
+    "slopeV0-500_sma3nz_amean",
+    "slopeV0-500_sma3nz_stddevNorm",
+    "F2bandwidth_sma3nz_stddevNorm"
+]
+
+TASK_READ = "ReadText"
+TASK_DIALOGUE = "SpontaneousDialogue"
+
+if not os.path.exists(INPUT_FILE):
+    raise FileNotFoundError(INPUT_FILE)
+
+# ------------------------------------------------------------
+# 2. Load and normalize data
+# ------------------------------------------------------------
+df = pd.read_csv(INPUT_FILE)
+
+required_columns = [
+    "participant",
+    "diagnosis",
+    "task"
+] + FEATURES
+
+missing = [
+    c for c in required_columns
+    if c not in df.columns
+]
+
+if missing:
+    raise ValueError(f"Missing columns: {missing}")
+
+
+def normalize_diagnosis(x):
+    x = str(x).strip().upper()
+
+    if x in ["PD", "PARKINSON", "PARKINSONS", "1"]:
+        return "PD"
+
+    if x in ["HC", "CONTROL", "HEALTHY", "0"]:
+        return "HC"
+
+    raise ValueError(f"Unknown diagnosis: {x}")
+
+
+def normalize_task(x):
+    x = str(x).strip().lower()
+
+    if x in ["readtext", "read_text", "read text"]:
+        return TASK_READ
+
+    if x in [
+        "dialogue",
+        "spontaneousdialogue",
+        "spontaneous_dialogue",
+        "spontaneous dialogue"
+    ]:
+        return TASK_DIALOGUE
+
+    raise ValueError(f"Unknown task: {x}")
+
+
+df["participant"] = df["participant"].astype(str).str.strip()
+df["diagnosis"] = df["diagnosis"].apply(normalize_diagnosis)
+df["task"] = df["task"].apply(normalize_task)
+
+for feature in FEATURES:
+    df[feature] = pd.to_numeric(
+        df[feature],
+        errors="coerce"
+    )
+
+if df[FEATURES].isna().any().any():
+    raise ValueError(
+        "Missing values found in candidate features. "
+        "Inspect the source data before proceeding."
+    )
+
+# ------------------------------------------------------------
+# 3. Restrict to participants with both tasks
+# ------------------------------------------------------------
+task_counts = df.groupby("participant")["task"].nunique()
+
+paired_ids = sorted(
+    task_counts[task_counts == 2].index.tolist()
+)
+
+df = df[df["participant"].isin(paired_ids)].copy()
+
+if df.duplicated(["participant", "task"]).any():
+    raise ValueError(
+        "More than one recording per participant-task detected."
+    )
+
+diagnosis_counts = (
+    df.groupby("participant")["diagnosis"].nunique()
+)
+
+if not (diagnosis_counts == 1).all():
+    raise ValueError("Inconsistent diagnosis labels.")
+
+cohort = (
+    df[["participant", "diagnosis"]]
+    .drop_duplicates()
+    .sort_values("participant")
+)
+
+participants = cohort["participant"].tolist()
+
+label_map = (
+    cohort.set_index("participant")["diagnosis"]
+    .map({"HC": 0, "PD": 1})
+    .to_dict()
+)
+
+y_all = np.array([
+    label_map[p] for p in participants
+])
+
+n_pd = int(y_all.sum())
+n_hc = len(y_all) - n_pd
+
+print("Paired participants:", len(participants))
+print("PD:", n_pd)
+print("HC:", n_hc)
+
+assert len(participants) == 36
+assert n_pd == 15
+assert n_hc == 21
+
+# ------------------------------------------------------------
+# 4. Construct feature combinations
+# ------------------------------------------------------------
+feature_sets = {}
+
+for k in [1, 2, 3]:
+    for combo in itertools.combinations(FEATURES, k):
+        name = " + ".join(combo)
+        feature_sets[name] = list(combo)
+
+print("\nFeature sets:")
+for name, cols in feature_sets.items():
+    print(f"{len(cols)} feature(s): {name}")
+
+assert len(feature_sets) == 7
+
+# ------------------------------------------------------------
+# 5. Participant-level correlation analysis
+# ------------------------------------------------------------
+# Average the two task recordings per participant for this
+# descriptive correlation analysis only.
+# Task-specific correlations are also calculated separately.
+
+correlation_rows = []
+
+for task in [TASK_READ, TASK_DIALOGUE]:
+
+    temp = (
+        df[df["task"] == task]
+        .set_index("participant")
+        .loc[participants, FEATURES]
+    )
+
+    for f1, f2 in itertools.combinations(FEATURES, 2):
+
+        rho, p_spearman = spearmanr(
+            temp[f1],
+            temp[f2]
+        )
+
+        r, p_pearson = pearsonr(
+            temp[f1],
+            temp[f2]
+        )
+
+        correlation_rows.append({
+            "task": task,
+            "feature_1": f1,
+            "feature_2": f2,
+            "Spearman_rho": rho,
+            "Spearman_p": p_spearman,
+            "Pearson_r": r,
+            "Pearson_p": p_pearson
+        })
+
+correlation_df = pd.DataFrame(correlation_rows)
+
+# ------------------------------------------------------------
+# 6. Define model pipelines and parameter grids
+# ------------------------------------------------------------
+models = {
+    "LR": {
+        "pipeline": Pipeline([
+            ("scaler", StandardScaler()),
+            ("classifier", LogisticRegression(
+                max_iter=5000,
+                class_weight="balanced",
+                solver="liblinear",
+                random_state=42
+            ))
+        ]),
+        "parameters": {
+            "classifier__C": [0.01, 0.1, 1, 10, 100]
+        }
+    },
+
+    "SVM": {
+        "pipeline": Pipeline([
+            ("scaler", StandardScaler()),
+            ("classifier", SVC(
+                kernel="rbf",
+                class_weight="balanced"
+            ))
+        ]),
+        "parameters": {
+            "classifier__C": [0.1, 1, 10, 100],
+            "classifier__gamma": ["scale", 0.01, 0.1, 1]
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# 7. Metric function
+# ------------------------------------------------------------
+def calculate_metrics(y_true, y_pred, scores):
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_true,
+        y_pred,
+        labels=[0, 1]
+    ).ravel()
+
+    sensitivity = (
+        tp / (tp + fn)
+        if (tp + fn) > 0 else np.nan
+    )
+
+    specificity = (
+        tn / (tn + fp)
+        if (tn + fp) > 0 else np.nan
+    )
+
+    auc = (
+        roc_auc_score(y_true, scores)
+        if len(np.unique(y_true)) == 2
+        else np.nan
+    )
+
+    return {
+        "BA": balanced_accuracy_score(y_true, y_pred),
+        "Accuracy": accuracy_score(y_true, y_pred),
+        "Sensitivity": sensitivity,
+        "Specificity": specificity,
+        "MCC": matthews_corrcoef(y_true, y_pred),
+        "AUC": auc,
+        "TP": int(tp),
+        "TN": int(tn),
+        "FP": int(fp),
+        "FN": int(fn)
+    }
+
+
+# ------------------------------------------------------------
+# 8. Prepare the four transfer scenarios
+# ------------------------------------------------------------
+scenarios = {
+    "E1_ReadText_to_ReadText": (
+        TASK_READ,
+        TASK_READ
+    ),
+
+    "E2_Dialogue_to_Dialogue": (
+        TASK_DIALOGUE,
+        TASK_DIALOGUE
+    ),
+
+    "E3_ReadText_to_Dialogue": (
+        TASK_READ,
+        TASK_DIALOGUE
+    ),
+
+    "E4_Dialogue_to_ReadText": (
+        TASK_DIALOGUE,
+        TASK_READ
+    )
+}
+
+# ------------------------------------------------------------
+# 9. Run repeated participant-level nested evaluation
+# ------------------------------------------------------------
+fold_rows = []
+prediction_rows = []
+parameter_rows = []
+
+for repeat_number, seed in enumerate(RANDOM_SEEDS, start=1):
+
+    print(
+        f"\nStarting repeat {repeat_number}/{len(RANDOM_SEEDS)} "
+        f"(seed={seed})"
+    )
+
+    outer_cv = RepeatedStratifiedKFold(
+        n_splits=N_SPLITS,
+        n_repeats=1,
+        random_state=seed
+    )
+
+    # One row per participant; same outer splits for all
+    # feature sets, models and transfer scenarios.
+    for fold_number, (train_idx, test_idx) in enumerate(
+        outer_cv.split(
+            np.zeros(len(participants)),
+            y_all
+        ),
+        start=1
+    ):
+
+        train_ids = [
+            participants[i] for i in train_idx
+        ]
+
+        test_ids = [
+            participants[i] for i in test_idx
+        ]
+
+        y_train = y_all[train_idx]
+        y_test = y_all[test_idx]
+
+        if set(train_ids).intersection(test_ids):
+            raise RuntimeError("Participant leakage detected.")
+
+        for scenario_name, (train_task, test_task) in scenarios.items():
+
+            train_df = (
+                df[df["task"] == train_task]
+                .set_index("participant")
+                .loc[train_ids]
+            )
+
+            test_df = (
+                df[df["task"] == test_task]
+                .set_index("participant")
+                .loc[test_ids]
+            )
+
+            # Verify diagnosis alignment.
+            y_train_check = train_df["diagnosis"].map(
+                {"HC": 0, "PD": 1}
+            ).to_numpy()
+
+            y_test_check = test_df["diagnosis"].map(
+                {"HC": 0, "PD": 1}
+            ).to_numpy()
+
+            assert np.array_equal(y_train, y_train_check)
+            assert np.array_equal(y_test, y_test_check)
+
+            for feature_set_name, selected_features in feature_sets.items():
+
+                X_train = train_df[
+                    selected_features
+                ].to_numpy(dtype=float)
+
+                X_test = test_df[
+                    selected_features
+                ].to_numpy(dtype=float)
+
+                for model_name, model_info in models.items():
+
+                    inner_cv = StratifiedKFold(
+                        n_splits=INNER_SPLITS,
+                        shuffle=True,
+                        random_state=seed + fold_number
+                    )
+
+                    search = GridSearchCV(
+                        estimator=model_info["pipeline"],
+                        param_grid=model_info["parameters"],
+                        scoring="balanced_accuracy",
+                        cv=inner_cv,
+                        refit=True,
+                        n_jobs=-1,
+                        error_score="raise"
+                    )
+
+                    search.fit(X_train, y_train)
+
+                    best_model = search.best_estimator_
+
+                    y_pred = best_model.predict(X_test)
+
+                    if hasattr(best_model, "decision_function"):
+                        scores = best_model.decision_function(X_test)
+                    else:
+                        scores = best_model.predict_proba(X_test)[:, 1]
+
+                    metrics = calculate_metrics(
+                        y_test,
+                        y_pred,
+                        scores
+                    )
+
+                    fold_rows.append({
+                        "repeat": repeat_number,
+                        "seed": seed,
+                        "fold": fold_number,
+                        "scenario": scenario_name,
+                        "train_task": train_task,
+                        "test_task": test_task,
+                        "feature_set": feature_set_name,
+                        "n_features": len(selected_features),
+                        "model": model_name,
+                        "best_inner_BA": search.best_score_,
+                        **metrics
+                    })
+
+                    parameter_rows.append({
+                        "repeat": repeat_number,
+                        "fold": fold_number,
+                        "scenario": scenario_name,
+                        "feature_set": feature_set_name,
+                        "model": model_name,
+                        "best_parameters": str(search.best_params_),
+                        "best_inner_BA": search.best_score_
+                    })
+
+                    for i, participant in enumerate(test_ids):
+                        prediction_rows.append({
+                            "repeat": repeat_number,
+                            "fold": fold_number,
+                            "scenario": scenario_name,
+                            "train_task": train_task,
+                            "test_task": test_task,
+                            "feature_set": feature_set_name,
+                            "model": model_name,
+                            "participant": participant,
+                            "diagnosis": int(y_test[i]),
+                            "prediction": int(y_pred[i]),
+                            "decision_score": float(scores[i])
+                        })
+
+    print(f"Repeat {repeat_number} completed.")
+
+# ------------------------------------------------------------
+# 10. Convert results to dataframes
+# ------------------------------------------------------------
+fold_df = pd.DataFrame(fold_rows)
+pred_df = pd.DataFrame(prediction_rows)
+params_df = pd.DataFrame(parameter_rows)
+
+expected_folds = (
+    len(RANDOM_SEEDS) *
+    N_SPLITS *
+    len(scenarios) *
+    len(feature_sets) *
+    len(models)
+)
+
+assert len(fold_df) == expected_folds
+
+# Every participant must appear once in each repeat-condition.
+coverage = (
+    pred_df.groupby([
+        "repeat",
+        "scenario",
+        "feature_set",
+        "model"
+    ])["participant"]
+    .nunique()
+)
+
+if not (coverage == 36).all():
+    raise RuntimeError(
+        "Prediction coverage is incomplete."
+    )
+
+# ------------------------------------------------------------
+# 11. Summarize fold-level performance
+# ------------------------------------------------------------
+summary_df = (
+    fold_df.groupby([
+        "scenario",
+        "feature_set",
+        "n_features",
+        "model"
+    ])
+    .agg(
+        BA_mean=("BA", "mean"),
+        BA_SD=("BA", "std"),
+        AUC_mean=("AUC", "mean"),
+        AUC_SD=("AUC", "std"),
+        Sensitivity_mean=("Sensitivity", "mean"),
+        Specificity_mean=("Specificity", "mean"),
+        MCC_mean=("MCC", "mean"),
+        Accuracy_mean=("Accuracy", "mean"),
+        n_folds=("BA", "count")
+    )
+    .reset_index()
+)
+
+# ------------------------------------------------------------
+# 12. Participant-level correctness stability
+# ------------------------------------------------------------
+# Each participant has five out-of-fold predictions per
+# condition (one per repeat).
+#
+# Calculate mean correctness across repeats.
+# This is a descriptive participant-level stability measure.
+
+pred_df["correct"] = (
+    pred_df["prediction"] == pred_df["diagnosis"]
+).astype(int)
+
+participant_performance = (
+    pred_df.groupby([
+        "scenario",
+        "feature_set",
+        "model",
+        "participant",
+        "diagnosis"
+    ])
+    .agg(
+        mean_correctness=("correct", "mean"),
+        correct_repeats=("correct", "sum"),
+        total_repeats=("correct", "count")
+    )
+    .reset_index()
+)
+
+assert (
+    participant_performance["total_repeats"] == len(RANDOM_SEEDS)
+).all()
+
+participant_summary = (
+    participant_performance.groupby([
+        "scenario",
+        "feature_set",
+        "model"
+    ])
+    .agg(
+        mean_participant_correctness=("mean_correctness", "mean"),
+        participant_correctness_SD=("mean_correctness", "std"),
+        participants=("participant", "nunique")
+    )
+    .reset_index()
+)
+
+# ------------------------------------------------------------
+# 13. Rank feature sets within each scenario and model
+# ------------------------------------------------------------
+summary_df["BA_rank"] = (
+    summary_df.groupby(["scenario", "model"])["BA_mean"]
+    .rank(method="min", ascending=False)
+)
+
+summary_df["AUC_rank"] = (
+    summary_df.groupby(["scenario", "model"])["AUC_mean"]
+    .rank(method="min", ascending=False)
+)
+
+# ------------------------------------------------------------
+# 14. Save results
+# ------------------------------------------------------------
+outputs = {
+    "correlations": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_feature_correlations.csv"
+    ),
+
+    "fold_metrics": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_fold_metrics.csv"
+    ),
+
+    "summary": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_summary.csv"
+    ),
+
+    "predictions": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_predictions.csv"
+    ),
+
+    "participant_performance": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_participant_performance.csv"
+    ),
+
+    "participant_summary": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_participant_summary.csv"
+    ),
+
+    "parameters": os.path.join(
+        BASE_DIR,
+        "mdvr_kcl_candidate_multivariate_best_parameters.csv"
+    )
+}
+
+correlation_df.to_csv(outputs["correlations"], index=False)
+fold_df.to_csv(outputs["fold_metrics"], index=False)
+summary_df.to_csv(outputs["summary"], index=False)
+pred_df.to_csv(outputs["predictions"], index=False)
+participant_performance.to_csv(
+    outputs["participant_performance"],
+    index=False
+)
+participant_summary.to_csv(
+    outputs["participant_summary"],
+    index=False
+)
+params_df.to_csv(outputs["parameters"], index=False)
+
+# ------------------------------------------------------------
+# 15. Display feature correlations
+# ------------------------------------------------------------
+print("\n" + "=" * 110)
+print("PAIRWISE FEATURE CORRELATIONS")
+print("=" * 110)
+
+print(
+    correlation_df.round(4).to_string(index=False)
+)
+
+# ------------------------------------------------------------
+# 16. Display main performance summary
+# ------------------------------------------------------------
+print("\n" + "=" * 110)
+print("MULTIVARIATE PERFORMANCE SUMMARY")
+print("=" * 110)
+
+display_columns = [
+    "scenario",
+    "feature_set",
+    "n_features",
+    "model",
+    "BA_mean",
+    "BA_SD",
+    "AUC_mean",
+    "AUC_SD",
+    "Sensitivity_mean",
+    "Specificity_mean",
+    "MCC_mean",
+    "BA_rank"
+]
+
+print(
+    summary_df[display_columns]
+    .sort_values(["scenario", "model", "BA_rank"])
+    .round(4)
+    .to_string(index=False)
+)
+
+# ------------------------------------------------------------
+# 17. Display participant-level performance
+# ------------------------------------------------------------
+print("\n" + "=" * 110)
+print("PARTICIPANT-LEVEL PERFORMANCE SUMMARY")
+print("=" * 110)
+
+print(
+    participant_summary
+    .sort_values([
+        "scenario",
+        "model",
+        "mean_participant_correctness"
+    ], ascending=[True, True, False])
+    .round(4)
+    .to_string(index=False)
+)
+
+# ------------------------------------------------------------
+# 18. Best feature set per scenario and model
+# ------------------------------------------------------------
+best_rows = (
+    summary_df.sort_values(
+        ["scenario", "model", "BA_mean"],
+        ascending=[True, True, False]
+    )
+    .groupby(["scenario", "model"])
+    .head(1)
+)
+
+print("\n" + "=" * 110)
+print("BEST FEATURE SET PER SCENARIO AND MODEL")
+print("=" * 110)
+
+print(
+    best_rows[display_columns]
+    .round(4)
+    .to_string(index=False)
+)
+
+# ------------------------------------------------------------
+# 19. Report files
+# ------------------------------------------------------------
+print("\n" + "=" * 110)
+print("OUTPUT FILES")
+print("=" * 110)
+
+for name, path in outputs.items():
+    print(f"{name}: {path}")
+
+print("\nTotal fold evaluations:", len(fold_df))
+print("Total participant predictions:", len(pred_df))
+print("Total best-parameter records:", len(params_df))
+print("\nANALYSIS COMPLETED SUCCESSFULLY.")
+

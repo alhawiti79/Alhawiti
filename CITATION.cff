@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "If you use this software or these results, please cite the archived Zenodo record."
+type: software
+title: "Participant-Independent Evaluation of Speech-Task Transfer and Two-Task Training for Parkinson's Disease Classification: Code and Aggregate Results"
+version: 1.0.0
+date-released: 2026-11-27
+doi: 10.5281/zenodo.24579966
+authors:
+  - family-names: Alhawiti
+    given-names: Khaled M.
+    affiliation: University of Tabuk
+    orcid: "https://orcid.org/0009-0005-4529-1301"
+license:
+  - MIT
+  - CC-BY-4.0
+repository-code: "https://github.com/alhawiti79/alhawiti"
+url: "https://doi.org/10.5281/zenodo.24579966"
+keywords:
+  - Parkinson's disease
+  - speech analysis
+  - machine learning
+  - acoustic features
+  - MFCC
+  - eGeMAPS
+  - cross-validation
+  - biomedical signal processing
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24579966
+    description: "Zenodo archive of v1.0.0 (code and aggregate results)"
+references:
+  - type: dataset
+    title: "Mobile Device Voice Recordings at King's College London (MDVR-KCL) from both early and advanced Parkinson's disease patients and healthy controls"
+    doi: 10.5281/zenodo.2867216
+    year: 2019
+    authors:
+      - family-names: Jaeger
+        given-names: Hagen
+      - family-names: Trivedi
+        given-names: Dhaval
+      - family-names: Stadtschnitzer
+        given-names: Michael

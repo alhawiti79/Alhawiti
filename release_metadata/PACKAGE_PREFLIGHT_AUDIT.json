@@ -1,0 +1,67 @@
+{
+  "created_utc": "2026-11-27T06:46:56.804020+00:00",
+  "source_project": "[LOCAL PROJECT PATH OMITTED]",
+  "original_files_modified": false,
+  "files_copied": [
+    "aggregate_results/E1_E4_repeat_metrics.csv",
+    "aggregate_results/E5_combined_repeat_metrics.csv",
+    "aggregate_results/E5_task_repeat_metrics.csv",
+    "aggregate_results/mdvr_kcl_E5_summary.csv",
+    "aggregate_results/mdvr_kcl_baseline_summary.csv",
+    "aggregate_results/mdvr_kcl_corrected_CV_primary_BA.csv",
+    "aggregate_results/mdvr_kcl_corrected_CV_test_Holm.csv",
+    "aggregate_results/mdvr_kcl_corrected_CV_test_summary.csv",
+    "aggregate_results/FINAL_SOFTWARE_ENVIRONMENT.json",
+    "statistical_recheck/FINAL_RECHECK_AUDIT.json",
+    "statistical_recheck/corrected_CV_primary_BA_FINAL.csv",
+    "statistical_recheck/corrected_CV_summary_FINAL.csv",
+    "statistical_recheck/corrected_CV_test_Holm_FINAL.csv",
+    "source_code/E5_Cell156_FULL_SOURCE.txt",
+    "aggregate_results/E1_E5_main_paired_comparisons.csv",
+    "aggregate_results/E5_combined_vs_task_paired_comparisons.csv",
+    "source_code/ALL_TRAINING_AND_SPLIT_CELLS.txt",
+    "source_code/LEAKAGE_AUDIT_SOURCE_CELLS.txt"
+  ],
+  "files_excluded": [],
+  "code_files_requiring_review": [
+    {
+      "file": "ALL_TRAINING_AND_SPLIT_CELLS.txt",
+      "secret_pattern_hits": 0,
+      "participant_pattern_hits": 1,
+      "reason": "Manual review required; file not copied"
+    },
+    {
+      "file": "LEAKAGE_AUDIT_SOURCE_CELLS.txt",
+      "secret_pattern_hits": 0,
+      "participant_pattern_hits": 1,
+      "reason": "Manual review required; file not copied"
+    }
+  ],
+  "warnings": [
+    {
+      "file": "aggregate_results/E1_E5_main_paired_comparisons.csv",
+      "suspicious_columns": [
+        "n_participants"
+      ],
+      "action": "Removed from release package"
+    },
+    {
+      "file": "aggregate_results/E5_combined_vs_task_paired_comparisons.csv",
+      "suspicious_columns": [
+        "n_participants"
+      ],
+      "action": "Removed from release package"
+    }
+  ],
+  "package_file_count": 19,
+  "manual_review_required": false,
+  "release_ready": true,
+  "updated_utc": "2026-11-27T06:49:02.300315+00:00",
+  "notes": [
+    "Two source exports were reviewed for the flagged generic participant wording.",
+    "Local machine paths were redacted from source exports.",
+    "Comparison tables retain n_participants=36 as an aggregate sample-size field.",
+    "No raw audio, participant-level predictions, splits, or clinical metadata were added.",
+    "Automated checks do not replace final human review of the complete release."
+  ]
+}

@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software or the aggregate results, please cite this release."
+title: "MDVR-KCL Parkinson's Disease Classification: Speech-Task Transfer and Two-Task Training"
+version: "1.0.0"
+date-released: "2026-11-27"
+authors:
+  - family-names: "Alhawiti"
+    given-names: "Khaled M."
+    orcid: "https://orcid.org/0009-0005-4529-1301"
